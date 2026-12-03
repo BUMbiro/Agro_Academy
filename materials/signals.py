@@ -15,9 +15,9 @@ def mark_course_updated(sender, instance, created, **kwargs):
 
 @receiver(post_save, sender=Lesson)
 def update_course_on_lesson_save(sender, instance, created, **kwargs):
-    """При создании/обновлении урока обновляем время и флаг у курса."""
-    if not created:  # Реагируем только на изменения урока
-        course = instance.course
-        course.has_pending_notification = True
-        # Пересохраняем курс, чтобы обновился updated_at (auto_now=True)
-        course.save(update_fields=['has_pending_notification', 'updated_at'])
+    """При создании и при изменении урока обновляем updated_at и флаг у курса."""
+    course = instance.course
+    course.has_pending_notification = True
+    # Пересохраняем курс, чтобы обновился updated_at (auto_now=True).
+    # Решение «отправить сейчас или отложить» принимает view под блокировкой курса.
+    course.save(update_fields=['has_pending_notification', 'updated_at'])

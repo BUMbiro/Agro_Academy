@@ -2,7 +2,7 @@ from smtplib import SMTPException
 
 from celery import shared_task
 from django.conf import settings
-from django.core.mail import send_mass_mail
+from django.core.mail import send_mail
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
@@ -11,18 +11,47 @@ from .constants import COURSE_NOTIFICATION_COOLDOWN
 from .models import Course, Subscription
 
 
-@shared_task(autoretry_for=(OSError, SMTPException), retry_backoff=True, max_retries=3)
+@shared_task
 def send_course_update_notification(course_id):
-    """Отправляет письма активным подписчикам курса об обновлении."""
+    """Ставит по одной задаче на каждого активного подписчика курса.
+
+    Сама задача письма не отправляет: ошибка SMTP у одного адресата не влияет на остальных,
+    а повтор касается только того письма, которое не ушло.
+    Возвращает количество поставленных в очередь писем.
+    """
     course = Course.objects.filter(pk=course_id).first()
     if course is None:
         return 0
 
     emails = list(
-        Subscription.objects.filter(course=course, user__is_active=True)
-        .values_list('user__email', flat=True)
+        Subscription.objects
+        .filter(course=course, user__is_active=True)
+        .exclude(user__email="")
+        .values_list("user__email", flat=True)
     )
-    if not emails:
+    for email in emails:
+        send_course_update_email.delay(course_id, email)
+    return len(emails)
+
+
+@shared_task(autoretry_for=(OSError, SMTPException), retry_backoff=True, max_retries=3)
+def send_course_update_email(course_id, email):
+    """Отправляет одно письмо одному получателю.
+
+    Адрес проверяется ещё раз в момент отправки: если подписка отменена
+    или пользователь заблокирован после постановки задачи, письмо не уходит.
+    Возвращает 1, если письмо отправлено, иначе 0.
+    """
+    course = Course.objects.filter(pk=course_id).first()
+    if course is None:
+        return 0
+
+    still_subscribed = Subscription.objects.filter(
+        course=course,
+        user__email=email,
+        user__is_active=True,
+    ).exists()
+    if not still_subscribed:
         return 0
 
     subject = f'Обновление курса «{course.title}»'
@@ -30,10 +59,7 @@ def send_course_update_notification(course_id):
         f'Курс «{course.title}» обновлён. Загляните в академию, чтобы увидеть новые материалы.\n\n'
         'Вы получили это письмо, потому что подписаны на обновления курса.'
     )
-    # Отдельное сообщение на каждого получателя: адреса не видны друг другу.
-    # send_mass_mail открывает одно соединение с SMTP на всю рассылку.
-    messages = [(subject, body, settings.DEFAULT_FROM_EMAIL, [email]) for email in emails]
-    return send_mass_mail(messages, fail_silently=False)
+    return send_mail(subject, body, settings.DEFAULT_FROM_EMAIL, [email], fail_silently=False)
 
 
 @shared_task
