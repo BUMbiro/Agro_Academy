@@ -203,7 +203,11 @@ class LessonRetrieveAPIView(generics.RetrieveAPIView):
 @extend_schema(
     tags=TAG_LESSONS,
     summary='Создать урок',
-    description='Урок можно добавить только в свой курс. Модераторам создание запрещено.',
+    description=(
+        'Урок можно добавить только в свой курс. Модераторам создание запрещено. '
+        'Создание урока считается обновлением курса: подписчики получают письмо '
+        'по тем же правилам (не чаще раза в 4 часа).'
+    ),
     responses={201: LessonSerializer, **error_responses(400, 401, 403)},
 )
 class LessonCreateAPIView(generics.CreateAPIView):
@@ -212,7 +216,12 @@ class LessonCreateAPIView(generics.CreateAPIView):
     permission_classes = [IsAuthenticated, IsNotModerator]
 
     def perform_create(self, serializer):
-        serializer.save(owner=self.request.user)
+        """Создание урока обновляет курс и решает, нужна ли рассылка (как и изменение)."""
+        with transaction.atomic():
+            # Сначала блокируем курс, потом сохраняем урок: параллельные запросы не перемешаются
+            course = Course.objects.select_for_update().get(pk=serializer.validated_data['course'].pk)
+            serializer.save(owner=self.request.user)
+            notify_course_update(course)
 
 
 @extend_schema_view(
