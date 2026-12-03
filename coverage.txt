@@ -1,18 +1,23 @@
 Name                       Stmts   Miss  Cover   Missing
 --------------------------------------------------------
-config\__init__.py             0      0   100%
+config\__init__.py             2      0   100%
+config\celery.py               6      0   100%
 config\openapi.py             12      0   100%
-config\settings.py            47      1    98%   13
+config\settings.py            71      1    99%   16
 config\urls.py                 4      0   100%
 materials\__init__.py          0      0   100%
 materials\admin.py            39      3    92%   26, 35, 69
-materials\apps.py              3      0   100%
-materials\models.py           53      5    91%   60, 65, 124, 129, 167
+materials\apps.py              5      0   100%
+materials\constants.py         2      0   100%
+materials\models.py           56      5    91%   77, 82, 141, 146, 184
 materials\paginators.py        5      0   100%
 materials\serializers.py      42      1    98%   32
+materials\services.py         15      0   100%
+materials\signals.py          13      0   100%
+materials\tasks.py            39      2    95%   24, 47
 materials\urls.py              6      0   100%
 materials\validators.py       12      0   100%
-materials\views.py            86      0   100%
+materials\views.py           103      0   100%
 users\__init__.py              0      0   100%
 users\admin.py                38      8    79%   33-35, 39, 83-87
 users\apps.py                  3      0   100%
@@ -21,7 +26,8 @@ users\models.py               55      6    89%   31, 99-101, 104-105
 users\permissions.py          29      3    90%   18, 27, 55
 users\serializers.py          96      1    99%   130
 users\services.py             77     10    87%   42, 63-64, 77-79, 89, 130-133, 151
+users\tasks.py                18      0   100%
 users\urls.py                  7      0   100%
 users\views.py               117      2    98%   279-280
 --------------------------------------------------------
-TOTAL                        750     43    94%
+TOTAL                        891     45    95%

@@ -1,3 +1,4 @@
+from django.db import transaction
 from django.db.models import Prefetch
 from drf_spectacular.utils import OpenApiResponse, extend_schema, extend_schema_view
 from rest_framework import generics, status, viewsets
@@ -10,6 +11,7 @@ from users.permissions import IsNotModerator, IsOwner, IsOwnerOrModerator, is_mo
 from .models import Course, Lesson, Subscription
 from .paginators import CustomPagination
 from .serializers import CourseSerializer, LessonSerializer
+from .services import notify_course_update
 
 TAG_COURSES = ['Курсы']
 TAG_LESSONS = ['Уроки']
@@ -41,13 +43,19 @@ TAG_SUBSCRIPTIONS = ['Подписки']
     update=extend_schema(
         tags=TAG_COURSES,
         summary='Полностью обновить курс',
-        description='Владелец или модератор.',
+        description=(
+            'Владелец или модератор. Подписчики получают письмо, если с прошлой рассылки '
+            'прошло не меньше 4 часов; иначе рассылка уйдёт позже фоновой задачей.'
+        ),
         responses={200: CourseSerializer, **error_responses(400, 401, 403, 404)},
     ),
     partial_update=extend_schema(
         tags=TAG_COURSES,
         summary='Частично обновить курс',
-        description='Владелец или модератор.',
+        description=(
+            'Владелец или модератор. Подписчики получают письмо, если с прошлой рассылки '
+            'прошло не меньше 4 часов; иначе рассылка уйдёт позже фоновой задачей.'
+        ),
         responses={200: CourseSerializer, **error_responses(400, 401, 403, 404)},
     ),
     destroy=extend_schema(
@@ -100,6 +108,16 @@ class CourseViewSet(viewsets.ModelViewSet):
 
     def perform_create(self, serializer):
         serializer.save(owner=self.request.user)
+
+    def perform_update(self, serializer):
+        """Обновляем курс под блокировкой строки и решаем, отправлять ли рассылку сейчас."""
+        with transaction.atomic():
+            # Берём свежую строку под блокировкой: иначе save() перезапишет last_notified_at
+            # значением, которое успел изменить параллельный запрос
+            locked = Course.objects.select_for_update().get(pk=serializer.instance.pk)
+            serializer.instance = locked
+            course = serializer.save()
+            notify_course_update(course)
 
     @extend_schema(
         methods=['POST'],
@@ -185,7 +203,11 @@ class LessonRetrieveAPIView(generics.RetrieveAPIView):
 @extend_schema(
     tags=TAG_LESSONS,
     summary='Создать урок',
-    description='Урок можно добавить только в свой курс. Модераторам создание запрещено.',
+    description=(
+        'Урок можно добавить только в свой курс. Модераторам создание запрещено. '
+        'Создание урока считается обновлением курса: подписчики получают письмо '
+        'по тем же правилам (не чаще раза в 4 часа).'
+    ),
     responses={201: LessonSerializer, **error_responses(400, 401, 403)},
 )
 class LessonCreateAPIView(generics.CreateAPIView):
@@ -194,20 +216,31 @@ class LessonCreateAPIView(generics.CreateAPIView):
     permission_classes = [IsAuthenticated, IsNotModerator]
 
     def perform_create(self, serializer):
-        serializer.save(owner=self.request.user)
+        """Создание урока обновляет курс и решает, нужна ли рассылка (как и изменение)."""
+        with transaction.atomic():
+            # Сначала блокируем курс, потом сохраняем урок: параллельные запросы не перемешаются
+            course = Course.objects.select_for_update().get(pk=serializer.validated_data['course'].pk)
+            serializer.save(owner=self.request.user)
+            notify_course_update(course)
 
 
 @extend_schema_view(
     put=extend_schema(
         tags=TAG_LESSONS,
         summary='Полностью обновить урок',
-        description='Владелец или модератор.',
+        description=(
+            'Владелец или модератор. Обновление урока считается обновлением курса: '
+            'подписчики получают письмо по тем же правилам (не чаще раза в 4 часа).'
+        ),
         responses={200: LessonSerializer, **error_responses(400, 401, 403, 404)},
     ),
     patch=extend_schema(
         tags=TAG_LESSONS,
         summary='Частично обновить урок',
-        description='Владелец или модератор.',
+        description=(
+            'Владелец или модератор. Обновление урока считается обновлением курса: '
+            'подписчики получают письмо по тем же правилам (не чаще раза в 4 часа).'
+        ),
         responses={200: LessonSerializer, **error_responses(400, 401, 403, 404)},
     ),
 )
@@ -215,6 +248,15 @@ class LessonUpdateAPIView(generics.UpdateAPIView):
     queryset = Lesson.objects.select_related('course', 'owner').all()
     serializer_class = LessonSerializer
     permission_classes = [IsAuthenticated, IsOwnerOrModerator]
+
+    def perform_update(self, serializer):
+        """Изменение урока обновляет курс и решает, нужна ли рассылка."""
+        with transaction.atomic():
+            lesson = serializer.save()
+            # Блокируем курс до чтения last_notified_at, чтобы не было гонки между двумя запросами
+            course = Course.objects.select_for_update().get(pk=lesson.course_id)
+            course.save(update_fields=['updated_at'])
+            notify_course_update(course)
 
 
 @extend_schema(

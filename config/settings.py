@@ -3,6 +3,9 @@ import sys
 from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
+from urllib.parse import quote
+
+from celery.schedules import crontab
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -200,11 +203,62 @@ STRIPE_SUCCESS_URL = os.getenv('STRIPE_SUCCESS_URL', '')
 STRIPE_CANCEL_URL = os.getenv('STRIPE_CANCEL_URL', '')
 
 # ============================================================
+# Redis и Celery
+# ============================================================
+
+
+def _build_redis_url():
+    """Собирает URL Redis из переменных окружения (пароль необязателен)."""
+    password = os.getenv('REDIS_PASSWORD', '')
+    auth = f':{quote(password)}@' if password else ''
+    host = os.getenv('REDIS_HOST', 'localhost')
+    port = os.getenv('REDIS_PORT', '6379')
+    db = os.getenv('REDIS_DB', '0')
+    return f'redis://{auth}{host}:{port}/{db}'
+
+
+REDIS_URL = _build_redis_url()
+
+CELERY_BROKER_URL = REDIS_URL
+# Таймзона Celery совпадает с таймзоной Django: расписание beat работает по Москве
+CELERY_TIMEZONE = TIME_ZONE
+CELERY_TASK_TRACK_STARTED = True
+
+CELERY_BEAT_SCHEDULE = {
+    'send-pending-course-notifications': {
+        'task': 'materials.tasks.send_pending_course_notifications',
+        'schedule': crontab(minute='*/30'),  # каждые 30 минут: отложенные рассылки
+    },
+    'deactivate-inactive-users': {
+        'task': 'users.tasks.deactivate_inactive_users',
+        'schedule': crontab(hour=3, minute=0),  # каждый день в 03:00 по Europe/Moscow
+    },
+}
+
+# Количество календарных месяцев без входа, после которых пользователь блокируется
+INACTIVE_USER_MONTHS = int(os.getenv('INACTIVE_USER_MONTHS', '1'))
+
+# ============================================================
+# Почта
+# ============================================================
+
+EMAIL_BACKEND = os.getenv('EMAIL_BACKEND', 'django.core.mail.backends.console.EmailBackend')
+EMAIL_HOST = os.getenv('EMAIL_HOST', 'localhost')
+EMAIL_PORT = int(os.getenv('EMAIL_PORT', '587'))
+EMAIL_HOST_USER = os.getenv('EMAIL_HOST_USER', '')
+EMAIL_HOST_PASSWORD = os.getenv('EMAIL_HOST_PASSWORD', '')
+EMAIL_USE_TLS = os.getenv('EMAIL_USE_TLS', 'True') == 'True'
+DEFAULT_FROM_EMAIL = os.getenv('DEFAULT_FROM_EMAIL', 'Фермерская академия <noreply@agroacademy.local>')
+
+# ============================================================
 # Кастомная модель пользователя
 # ============================================================
 
 AUTH_USER_MODEL = 'users.User'
 
 # В тестах не тратим время на медленное хеширование паролей
+# и выполняем Celery-задачи синхронно (Redis и почта не нужны)
 if 'test' in sys.argv:
     PASSWORD_HASHERS = ['django.contrib.auth.hashers.MD5PasswordHasher']
+    CELERY_TASK_ALWAYS_EAGER = True
+    CELERY_TASK_EAGER_PROPAGATES = True
