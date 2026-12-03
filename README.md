@@ -102,9 +102,9 @@ python manage.py spectacular --validate --file schema.yml
 
 ## 📬 Рассылка об обновлениях курса
 
-Когда владелец или модератор меняет курс (`PUT/PATCH /api/courses/<id>/`) или урок
-(`PUT/PATCH /api/lessons/<id>/update/`), проверяется время последней рассылки курса
-(`last_notified_at`):
+Когда владелец или модератор меняет курс (`PUT/PATCH /api/courses/<id>/`), меняет урок
+(`PUT/PATCH /api/lessons/<id>/update/`) или создаёт новый урок (`POST /api/lessons/create/`),
+проверяется время последней рассылки курса (`last_notified_at`):
 
 - С последней рассылки прошло **4 часа и более** (или рассылок не было) — письмо ставится
   в очередь сразу, время рассылки сохраняется.
@@ -117,6 +117,8 @@ python manage.py spectacular --validate --file schema.yml
 - Параллельные запросы не приводят к двум рассылкам: курс блокируется на время проверки
   (`select_for_update`).
 - Отправка выполняется в воркере Celery, поэтому ответ API не ждёт почтового сервера.
+- Каждый подписчик получает отдельную задачу Celery (`materials.tasks.send_course_update_email`).
+  Если SMTP подвёл на одном адресе, повторяется только это письмо, остальные не отправляются повторно.
 
 ---
 
@@ -224,12 +226,12 @@ Authorization: Bearer <access>
 
 ## 🧪 Тесты
 
-В проекте **150 тестов** (`APITestCase` + `SimpleTestCase` + `TestCase`):
+В проекте **159 тестов** (`APITestCase` + `SimpleTestCase` + `TestCase`):
 
 | Файл | Тестов | Что покрыто |
 |---|---|---|
 | `materials/tests.py` | 59 | CRUD курсов и уроков, права (владелец / чужой / модератор), валидация YouTube, подписки, запрет урока в чужом курсе |
-| `materials/test_notifications.py` | 12 | Рассылка при обновлении курса и урока, правило 4 часов, отложенные рассылки, отсутствие писем при ошибке и без подписчиков |
+| `materials/test_notifications.py` | 21 | Рассылка при обновлении курса, уроков и при создании урока, правило 4 часов, отложенные рассылки, отдельное письмо каждому подписчику, пропуск неактивных и пустых адресов |
 | `users/tests.py` | 39 | Регистрация, профиль, JWT, права на платежи, фильтры и сортировка, скрытие истории платежей |
 | `users/test_stripe.py` | 27 | Сервисный слой Stripe (на моках), сквозной сценарий «продукт → цена → сессия», `checkout`, `status`, `success`/`cancel`, ошибки Stripe |
 | `users/test_tasks.py` | 10 | Блокировка неактивных пользователей: календарный месяц, границы порога, администраторы, возвращаемое количество |
@@ -261,11 +263,10 @@ python manage.py test --parallel
 - `coverage.txt` — текстовый отчёт;
 - `htmlcov/index.html` — HTML-отчёт.
 
-> После добавления Celery отчёты нужно пересобрать, старые цифры в файлах устарели:
-
 ```bash
+coverage erase
 coverage run --source=. manage.py test
-coverage report -m > coverage.txt      # cmd / bash
+coverage report -m | Set-Content -Encoding ascii coverage.txt
 coverage html
 ```
 
@@ -293,7 +294,7 @@ Workflow `.github/workflows/checks.yml` запускается при каждо
 1. Поднимает контейнер **PostgreSQL 17** как service.
 2. Ставит зависимости из `requirements.txt` и `requirements-dev.txt`.
 3. Запускает `flake8 .` (линтер).
-4. Запускает `python manage.py test` (150 тестов). Redis в CI не нужен: задачи выполняются
+4. Запускает `python manage.py test` (159 тестов). Redis в CI не нужен: задачи выполняются
    в eager-режиме.
 5. Считает покрытие через `coverage report -m`.
 
@@ -584,7 +585,7 @@ Agro_Academy/
 │   ├── serializers.py          # UserSerializer, PaymentSerializer, PaymentCheckoutSerializer,
 │   │                           # PaymentStatusSerializer, JWT-сериализаторы
 │   ├── services.py             # 🔌 сервисный слой Stripe (продукт → цена → сессия)
-│   ├── tasks.py                # ⏰ Celery: блокировка неактивных пользователей (календарный месяц)
+│   ├── tasks.py                # ⏰ Celery: письма подписчикам (по одной задаче на адрес) и отложенные рассылки
 │   ├── test_stripe.py          # 27 тестов Stripe и онлайн-оплаты (на моках)
 │   ├── test_tasks.py           # 10 тестов блокировки пользователей
 │   ├── tests.py                # 39 тестов (JWT, регистрация, права, платежи)
@@ -601,7 +602,7 @@ Agro_Academy/
 │   ├── serializers.py          # CourseSerializer (is_subscribed), LessonSerializer
 │   ├── services.py             # решение «отправить сейчас или отложить»
 │   ├── tasks.py                # ⏰ Celery: письма подписчикам и отложенные рассылки
-│   ├── test_notifications.py   # 12 тестов рассылки
+│   ├── test_notifications.py   # 21 тестов рассылки
 │   ├── tests.py                # 59 тестов (CRUD, права, валидация YouTube, подписки)
 │   ├── urls.py                 # Роутер + Generic-классы
 │   ├── validators.py           # validate_youtube_url (urlparse + белый список)
