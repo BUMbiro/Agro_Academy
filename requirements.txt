@@ -30,4 +30,4 @@ types-PyYAML==6.0.12.20261103
 typing_extensions==4.16.0
 tzdata==2026.6
 uritemplate==4.2.0
-urllib3==2.8.0
+urllib3==2.8.1
