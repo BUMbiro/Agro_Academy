@@ -426,6 +426,40 @@ python manage.py runserver
 
 ---
 
+## 🐳 Запуск через Docker Compose
+
+### 1. Подготовьте `.env`
+```bash
+cp .env.template .env
+```
+
+Заполните `SECRET_KEY`, `DB_PASSWORD`, `STRIPE_SECRET_KEY`, `TELEGRAM_BOT_TOKEN` (по необходимости).
+
+### 2. Соберите и запустите все сервисы
+```bash
+docker compose up --build -d
+```
+### 3. Выполните миграции и создайте администратора
+```bash
+docker compose exec web python manage.py migrate
+docker compose exec web python manage.py createsuperuser
+docker compose exec web python manage.py loaddata groups
+```
+### 4. Проверьте работу
+
+- API: 👉 http://localhost:8000/api/
+- Swagger: 👉 http://localhost:8000/api/docs/
+- Админка: 👉 http://localhost:8000/admin/
+
+### 5. Остановка
+```bash
+docker compose down
+```
+>Сервисы db и redis доступны только внутри Docker-сети (expose), наружу открыт только web (порт 8000).
+>Данные PostgreSQL и Redis сохраняются в volumes pgdata и redisdata.
+
+---
+
 ## 📁 Структура проекта
 
 ```text
