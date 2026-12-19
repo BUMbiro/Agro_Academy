@@ -437,12 +437,13 @@ cp .env.template .env
 ```bash
 docker compose up --build -d
 ```
-### 3. Выполните миграции и создайте администратора
+### 3. Создайте администратора и загрузите фикстуры
+
 ```bash
-docker compose exec web python manage.py migrate
 docker compose exec web python manage.py createsuperuser
 docker compose exec web python manage.py loaddata groups
 ```
+
 ### 4. Проверьте работу
 API: 👉 http://localhost:8000/api/
 

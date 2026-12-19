@@ -22,6 +22,21 @@ services:
     volumes:
       - redisdata:/data
 
+  migrate:
+    build: .
+    command: python manage.py migrate
+    env_file: .env
+    environment:
+      DB_HOST: db
+      REDIS_HOST: redis
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    volumes:
+      - media:/app/media
+
   web:
     build: .
     command: python manage.py runserver 0.0.0.0:8000
@@ -36,6 +51,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_started
+      migrate:
+        condition: service_completed_successfully
     volumes:
       - media:/app/media
 
@@ -51,6 +68,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_started
+      migrate:
+        condition: service_completed_successfully
     volumes:
       - media:/app/media
 
@@ -66,6 +85,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_started
+      migrate:
+        condition: service_completed_successfully
     volumes:
       - media:/app/media
 
