@@ -434,7 +434,7 @@ cp .env.template .env
 Заполните `SECRET_KEY`, `DB_PASSWORD`, `STRIPE_SECRET_KEY` (по необходимости).
 
 ### 2. Соберите и запустите все сервисы
-```bbash
+```bash
 docker compose up --build -d
 ```
 ### 3. Выполните миграции и создайте администратора
