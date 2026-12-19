@@ -423,7 +423,6 @@ python manage.py runserver
 - Админка: 👉 http://127.0.0.1:8000/admin/
 
 > Для запросов к курсам, урокам и платежам нужен заголовок `Authorization: Bearer <access_token>`.
-
 ---
 
 ## 🐳 Запуск через Docker Compose
@@ -432,11 +431,10 @@ python manage.py runserver
 ```bash
 cp .env.template .env
 ```
-
-Заполните `SECRET_KEY`, `DB_PASSWORD`, `STRIPE_SECRET_KEY`, `TELEGRAM_BOT_TOKEN` (по необходимости).
+Заполните `SECRET_KEY`, `DB_PASSWORD`, `STRIPE_SECRET_KEY` (по необходимости).
 
 ### 2. Соберите и запустите все сервисы
-```bash
+```bbash
 docker compose up --build -d
 ```
 ### 3. Выполните миграции и создайте администратора
@@ -446,10 +444,11 @@ docker compose exec web python manage.py createsuperuser
 docker compose exec web python manage.py loaddata groups
 ```
 ### 4. Проверьте работу
+API: 👉 http://localhost:8000/api/
 
-- API: 👉 http://localhost:8000/api/
-- Swagger: 👉 http://localhost:8000/api/docs/
-- Админка: 👉 http://localhost:8000/admin/
+Swagger: 👉 http://localhost:8000/api/docs/
+
+Админка: 👉 http://localhost:8000/admin/
 
 ### 5. Остановка
 ```bash

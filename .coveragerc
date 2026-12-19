@@ -1,6 +1,7 @@
 [run]
 source = .
 omit =
+    demo_*.py
     */test_*.py
     */tests.py
     */migrations/*

@@ -47,6 +47,23 @@ class Course(models.Model):
         auto_now_add=True,
         verbose_name='Дата создания',
     )
+    # auto_now=True: обновляется при каждом save(). Без default — Django спросит
+    # одноразовое значение при создании миграции для существующих строк.
+    updated_at = models.DateTimeField(
+        auto_now=True,
+        verbose_name='Дата обновления',
+    )
+    last_notified_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name='Последняя рассылка',
+        help_text='Когда подписчикам последний раз ушло письмо об обновлении.',
+    )
+    has_pending_notification = models.BooleanField(
+        default=False,
+        verbose_name='Есть неотправленное обновление',
+        help_text='Курс обновлялся, но письмо отложено из-за ограничения в 4 часа.',
+    )
 
     class Meta:
         verbose_name = 'Курс'
