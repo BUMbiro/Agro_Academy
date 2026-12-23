@@ -1,5 +1,6 @@
 asgiref==3.13.0
 attrs==26.1.0
+celery==5.5.3
 certifi==2026.11.20
 charset-normalizer==3.5.3
 coverage==7.5.1
@@ -11,6 +12,7 @@ djangorestframework==3.18.3
 djangorestframework-stubs==3.18.2
 djangorestframework_simplejwt==5.5.1
 drf-spectacular==0.30.0
+gunicorn==23.0.0
 idna==3.20
 inflection==0.5.1
 jsonschema==4.26.0
@@ -19,8 +21,10 @@ pillow==13.0.0
 psycopg==3.3.9
 psycopg-binary==3.3.9
 PyJWT==2.15.1
+python-dateutil==2.9.0.post0
 python-dotenv==1.2.4
 PyYAML==6.0.4
+redis==5.2.1
 referencing==0.37.0
 requests==2.34.2
 rpds-py==2026.9.1

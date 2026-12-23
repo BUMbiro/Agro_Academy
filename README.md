@@ -28,7 +28,9 @@
 - **Оптимизация** — `select_related`, `prefetch_related`, `Prefetch` для подписок, индексы в БД.
 - **Защита от злоупотреблений** — лимит 10 запросов на создание платёжной сессии в минуту.
 - **Качество кода** — `flake8` без замечаний, `coverage` для контроля покрытия.
-- **CI** — GitHub Actions: линтер, тесты на PostgreSQL и замер покрытия при каждом push.
+- **CI/CD** — GitHub Actions: тесты → `flake8` → сборка Docker-образа → пуш в GHCR → автодеплой на сервер по SSH 
+при push в `main`.
+- **Production** — Gunicorn + Nginx, Docker Compose, авто-перезапуск контейнеров, health-check после деплоя.
 
 ---
 
@@ -182,23 +184,23 @@ Authorization: Bearer <access>
 
 ## 🧪 Тесты
 
-В проекте **128 тестов** (`APITestCase` + `SimpleTestCase`):
+В проекте **159 тестов** (`APITestCase` + `SimpleTestCase`):
 
-| Файл | Тестов | Что покрыто |
-|---|---|---|
-| `materials/tests.py` | 59 | CRUD курсов и уроков, права (владелец / чужой / модератор), валидация YouTube, подписки, запрет урока в чужом курсе |
-| `users/tests.py` | 39 | Регистрация, профиль, JWT, права на платежи, фильтры и сортировка, скрытие истории платежей |
-| `users/test_stripe.py` | 27 | Сервисный слой Stripe (на моках), сквозной сценарий «продукт → цена → сессия», `checkout`, `status`, `success`/`cancel`, ошибки Stripe |
-| `config/tests.py` | 3 | Доступность схемы, Swagger UI и ReDoc |
+| Файл | Что покрыто |
+|---|---|
+| `materials/tests.py` | CRUD курсов и уроков, права (владелец / чужой / модератор), валидация YouTube, подписки, запрет урока в чужом курсе |
+| `materials/test_notifications.py` | Рассылки при обновлении курса/урока, отложенные уведомления, Celery-задачи, фильтрация получателей |
+| `users/tests.py` | Регистрация, профиль, JWT, права на платежи, фильтры и сортировка, скрытие истории платежей |
+| `users/test_stripe.py` | Сервисный слой Stripe (на моках), сквозной сценарий «продукт → цена → сессия», `checkout`, `status`, `success`/`cancel`, ошибки Stripe |
+| `config/tests.py` | Доступность схемы, Swagger UI и ReDoc |
 
 Запросы к Stripe в тестах **замоканы** — сеть не нужна, CI не зависит от внешнего сервиса.
-Проверяется в том числе, что в Stripe уходит сумма в **копейках** (`1500.00 → 150000`)
-и правильный `price_id`.
 
 **Запуск:**
 
 ```bash
 python manage.py test
+python manage.py test --parallel
 ```
 
 В тестовом режиме используется быстрый `MD5PasswordHasher` (см. `config/settings.py`),
@@ -208,7 +210,7 @@ python manage.py test
 python manage.py test --parallel
 ```
 
-### 📊 Покрытие: **94%**
+### 📊 Покрытие: 95%
 
 Готовые отчёты лежат в репозитории:
 - `coverage.txt` — текстовый отчёт;
@@ -218,7 +220,7 @@ python manage.py test --parallel
 
 ```bash
 coverage run --source=. manage.py test
-coverage report -m > coverage.txt      # cmd / bash
+coverage report -m
 coverage html
 ```
 
@@ -243,11 +245,26 @@ flake8 .
 
 Workflow `.github/workflows/checks.yml` запускается при каждом push и pull request:
 
-1. Поднимает контейнер **PostgreSQL 17** как service.
-2. Ставит зависимости из `requirements.txt` и `requirements-dev.txt`.
-3. Запускает `flake8 .` (линтер).
-4. Запускает `python manage.py test` (128 тестов).
-5. Считает покрытие через `coverage report -m`.
+1. **test** — поднимает PostgreSQL 17 как service, ставит зависимости, запускает 159 тестов + `coverage report -m`.
+2. **lint** — запускает `flake8 .` (после успешного `test`).
+3. **build** — собирает Docker-образ и пушит в `ghcr.io/bumbiro/agro_academy:latest`.
+4. **deploy** — только при push в `main`:
+   - заходит на сервер по SSH;
+   - обновляет код в `/opt/agro_academy`;
+   - записывает `.env` из GitHub Secret `ENV_FILE`;
+   - логинится в GHCR и поднимает `docker-compose.prod.yml`;
+   - проверяет доступность `http://localhost/api/schema/`.
+
+Если падают тесты или `flake8` — следующие этапы не запускаются.
+
+**GitHub Secrets:**
+
+| Secret | Назначение |
+|---|---|
+| `SSH_HOST` | IP сервера |
+| `SSH_USER` | пользователь SSH (`root`) |
+| `SSH_KEY` | приватный SSH-ключ |
+| `ENV_FILE` | полный production `.env` |
 
 Переменные окружения (`SECRET_KEY`, `DB_*`, `STRIPE_SECRET_KEY`) передаются через `env:`
 в workflow, поэтому `.env` в CI не нужен. Статус последнего запуска виден по бейджу вверху
@@ -270,6 +287,11 @@ Workflow `.github/workflows/checks.yml` запускается при каждо
 - **GitHub Actions** — CI: линтер, тесты, покрытие
 - **PostgreSQL 17** — база данных
 - **Pillow 13.0.0** — изображения (превью, аватары)
+- **Celery 5.5.3 + Redis 5.2.1** — фоновые задачи и периодические рассылки
+- **Gunicorn 23.0.0** — WSGI-сервер для production
+- **Nginx 1.27** — reverse proxy, раздача статики и медиа
+- **Docker / Docker Compose** — контейнеризация и запуск production-стека
+- **GitHub Actions + GHCR** — CI/CD и хранение Docker-образов
 - Чтение `.env` — собственный мини-парсер в `config/settings.py`
 
 > Используется **psycopg 3**, а не psycopg2: psycopg2 падает с `UnicodeDecodeError`
@@ -423,6 +445,105 @@ python manage.py runserver
 - Админка: 👉 http://127.0.0.1:8000/admin/
 
 > Для запросов к курсам, урокам и платежам нужен заголовок `Authorization: Bearer <access_token>`.
+---
+
+## 🐳 Запуск через Docker Compose
+
+### 1. Подготовьте `.env`
+```bash
+cp .env.template .env
+```
+Заполните `SECRET_KEY`, `DB_PASSWORD`, `STRIPE_SECRET_KEY` (по необходимости).
+
+### 2. Соберите и запустите все сервисы
+```bash
+docker compose up --build -d
+```
+### 3. Создайте администратора и загрузите фикстуры
+
+```bash
+docker compose exec web python manage.py createsuperuser
+docker compose exec web python manage.py loaddata groups
+```
+
+### 4. Проверьте работу
+API: 👉 http://localhost:8000/api/
+
+Swagger: 👉 http://localhost:8000/api/docs/
+
+Админка: 👉 http://localhost:8000/admin/
+
+### 5. Остановка
+```bash
+docker compose down
+```
+>Сервисы db и redis доступны только внутри Docker-сети (expose), наружу открыт только web (порт 8000).
+>Данные PostgreSQL и Redis сохраняются в volumes pgdata и redisdata.
+---
+
+## 🚀 Деплой на сервер (production)
+
+### 1. Требования к серверу
+
+- `Ubuntu` 24.04/26.04 `LTS`, 2 `vCPU` / 2 `GB RAM` / 40 `GB SSD`.
+- Доступ по `SSH`-ключу.
+
+### 2. Первичная настройка сервера
+
+```bash
+apt update && apt upgrade -y
+apt install -y ufw curl git nano
+
+ufw default deny incoming
+ufw default allow outgoing
+ufw allow 22/tcp
+ufw allow 80/tcp
+ufw allow 443/tcp
+ufw --force enable
+
+curl -fsSL https://get.docker.com | sh
+docker --version
+docker compose version
+```
+
+### 3. GitHub Secrets
+В репозитории: `Settings` → `Secrets and variables` → `Actions`:
+
+- SSH_HOST — IP сервера;
+
+- SSH_USER — root;
+
+- SSH_KEY — приватный SSH-ключ;
+
+- ENV_FILE — содержимое production .env (см. .env.template).
+
+### 4. Автодеплой
+После `merge` в `main workflow` сам:
+
+- прогоняет тесты и линтер;
+
+- собирает и пушит `Docker`-образ в `GHCR`;
+
+- обновляет проект в `/opt/agro_academy`;
+
+- поднимает контейнеры `docker-compose.prod.yml` (`db`, `redis`, `migrate`, `web`, `nginx`, `celery_worker`, 
+`celery_beat`).
+
+### 5. Первичная инициализация на сервере
+```bash
+cd /opt/agro_academy
+docker compose -f docker-compose.prod.yml exec web python manage.py createsuperuser
+docker compose -f docker-compose.prod.yml exec web python manage.py loaddata groups
+```
+
+### 6. Проверка
+- `http://<IP>/api/schema/`
+
+- `http://<IP>/api/docs/`
+
+- `http://<IP>/api/redoc/`
+
+- `http://<IP>/admin/`
 
 ---
 
@@ -432,54 +553,70 @@ python manage.py runserver
 Agro_Academy/
 ├── .github/
 │   └── workflows/
-│       └── checks.yml          # CI: PostgreSQL, flake8, тесты, покрытие
-├── users/                      # Пользователи и платежи
+│       └── checks.yml          # CI/CD: тесты → flake8 → Docker build → GHCR → deploy
+├── config/                     # Настройки проекта
+│   ├── __init__.py             # Экспорт Celery-приложения
+│   ├── asgi.py
+│   ├── celery.py               # Конфигурация Celery
+│   ├── openapi.py              # Общие элементы OpenAPI-схемы
+│   ├── settings.py             # PostgreSQL, DRF, JWT, Celery, Stripe, статика/медиа
+│   ├── tests.py                # 3 теста: схема, Swagger UI, ReDoc
+│   ├── urls.py                 # admin, /api/schema/, /api/docs/, /api/redoc/
+│   └── wsgi.py
+├── materials/                  # Курсы, уроки, подписки, рассылки
+│   ├── migrations/
+│   ├── __init__.py
+│   ├── admin.py                # CourseAdmin, LessonAdmin, SubscriptionAdmin
+│   ├── apps.py
+│   ├── constants.py            # COURSE_NOTIFICATION_COOLDOWN (4 часа)
+│   ├── models.py               # Course, Lesson, Subscription
+│   ├── paginators.py           # CustomPagination
+│   ├── serializers.py          # CourseSerializer, LessonSerializer
+│   ├── services.py             # notify_course_update (логика отложенных рассылок)
+│   ├── signals.py              # post_save для Course и Lesson
+│   ├── tasks.py                # Celery-задачи рассылок и periodic-очередь
+│   ├── test_notifications.py   # Тесты рассылок и Celery-задач
+│   ├── tests.py                # CRUD, права, YouTube-валидация, подписки
+│   ├── urls.py                 # Роутер курсов + Generic-классы уроков
+│   ├── validators.py           # validate_youtube_url
+│   └── views.py                # CourseViewSet, Lesson*APIView
+├── users/                      # Пользователи, платежи, Stripe
 │   ├── fixtures/
 │   │   ├── groups.json         # Группа Moderator
 │   │   └── payments.json       # 4 тестовых платежа
 │   ├── migrations/
+│   ├── __init__.py
 │   ├── admin.py                # UserAdmin, PaymentAdmin
 │   ├── apps.py
 │   ├── managers.py             # UserManager (создание по email)
-│   ├── models.py               # User (AbstractBaseUser), Payment (+ статусы, Stripe-поля)
-│   ├── permissions.py          # is_moderator, IsModerator, IsNotModerator, IsOwner,
-│   │                           # IsOwnerOrModerator, IsProfileOwner
-│   ├── serializers.py          # UserSerializer, PaymentSerializer, PaymentCheckoutSerializer,
-│   │                           # PaymentStatusSerializer, JWT-сериализаторы
-│   ├── services.py             # 🔌 сервисный слой Stripe (продукт → цена → сессия)
+│   ├── models.py               # User (AbstractBaseUser), Payment (+ Stripe-поля)
+│   ├── permissions.py          # IsModerator, IsOwner, IsOwnerOrModerator, IsProfileOwner
+│   ├── serializers.py          # User, Payment, Checkout, Status, JWT-сериализаторы
+│   ├── services.py             # Сервисный слой Stripe: продукт → цена → сессия
+│   ├── tasks.py                # deactivate_inactive_users
 │   ├── test_stripe.py          # 27 тестов Stripe и онлайн-оплаты (на моках)
-│   ├── tests.py                # 39 тестов (JWT, регистрация, права, платежи)
-│   ├── urls.py                 # Роутер + эндпоинты JWT
+│   ├── tests.py                # 39 тестов: JWT, регистрация, права, платежи
+│   ├── urls.py                 # Роутер + JWT-эндпоинты
 │   └── views.py                # UserViewSet, PaymentViewSet (+ checkout, status, success, cancel)
-├── materials/                  # Курсы, уроки, подписки
-│   ├── migrations/
-│   ├── admin.py                # CourseAdmin, LessonAdmin, SubscriptionAdmin
-│   ├── apps.py
-│   ├── models.py               # Course, Lesson (с ценой), Subscription
-│   ├── paginators.py           # CustomPagination
-│   ├── serializers.py          # CourseSerializer (is_subscribed), LessonSerializer
-│   ├── tests.py                # 59 тестов (CRUD, права, YouTube, подписки, валидация)
-│   ├── urls.py                 # Роутер + Generic-классы
-│   ├── validators.py           # validate_youtube_url (urlparse + белый список)
-│   └── views.py                # CourseViewSet (+ subscribe), Lesson*APIView
-├── config/                     # Настройки проекта
-│   ├── openapi.py              # Общие элементы схемы: ErrorDetailSerializer, error_responses()
-│   ├── settings.py             # PostgreSQL, DRF, JWT, django-filter, drf-spectacular, Stripe
-│   ├── tests.py                # 3 теста: схема, Swagger UI, ReDoc
-│   ├── urls.py                 # admin, /api/schema/, /api/docs/, /api/redoc/
-│   ├── asgi.py
-│   └── wsgi.py
+├── nginx/
+│   └── agro.conf               # Reverse proxy на web:8000, раздача /static/ и /media/
 ├── htmlcov/                    # HTML-отчёт покрытия
 ├── .coveragerc                 # Настройки coverage
-├── .editorconfig               # Единый стиль файлов в редакторе
-├── .env.template               # Шаблон переменных окружения
+├── .dockerignore               # Исключения для Docker-контекста
+├── .editorconfig               # Единый стиль файлов
+├── .env.template               # Шаблон переменных окружения (полный)
 ├── .flake8                     # Настройки проверки стиля
-├── .gitignore
+├── .gitignore                  # Блокирует .env, .venv, __pycache__, media и т.п.
 ├── check_db.py                 # Диагностика подключения к PostgreSQL
 ├── coverage.txt                # Текстовый отчёт покрытия
+├── docker-compose.yml          # Локальный Docker Compose (web, db, redis, celery, migrate)
+├── docker-compose.prod.yml     # Production: db, redis, migrate, web, nginx, celery_worker, celery_beat
+├── Dockerfile                  # Production-образ: Python 3.12 + Gunicorn
+├── dump_project.py             # Локальный скрипт выгрузки проекта (в .gitignore)
 ├── manage.py
+├── project_all.txt             # Локальный дамп проекта (в .gitignore)
 ├── README.md
-├── requirements.txt            # Боевые зависимости
+├── requirements.txt            # Боевые зависимости (+ gunicorn)
 └── requirements-dev.txt        # Линтер и coverage для CI
 ```
 
