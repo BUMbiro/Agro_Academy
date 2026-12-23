@@ -23,14 +23,24 @@ def _load_env_file(path):
             os.environ.setdefault(key.strip(), value.strip())
 
 
-# Загружаем переменные из .env
+def _split_env_list(name, default):
+    raw = os.getenv(name, default)
+    return [item.strip() for item in raw.split(',') if item.strip()]
+
+
 _load_env_file(BASE_DIR / '.env')
 
 SECRET_KEY = os.getenv('SECRET_KEY', 'django-insecure-your-secret-key')
 
 DEBUG = os.getenv('DEBUG', 'True') == 'True'
 
-ALLOWED_HOSTS = os.getenv('ALLOWED_HOSTS', 'localhost,127.0.0.1').split(',')
+ALLOWED_HOSTS = _split_env_list('ALLOWED_HOSTS', 'localhost,127.0.0.1')
+
+CSRF_TRUSTED_ORIGINS = _split_env_list(
+    'CSRF_TRUSTED_ORIGINS', 'http://localhost,http://127.0.0.1'
+)
+
+SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 
 INSTALLED_APPS = [
     'django.contrib.admin',
@@ -39,14 +49,10 @@ INSTALLED_APPS = [
     'django.contrib.sessions',
     'django.contrib.messages',
     'django.contrib.staticfiles',
-    # DRF
     'rest_framework',
     'rest_framework_simplejwt',
-    # Фильтрация
     'django_filters',
-    # Документация API (OpenAPI 3)
     'drf_spectacular',
-    # Локальные приложения
     'users',
     'materials',
 ]
@@ -107,17 +113,13 @@ TIME_ZONE = 'Europe/Moscow'
 USE_I18N = True
 USE_TZ = True
 
-STATIC_URL = 'static/'
+STATIC_URL = '/static/'
 STATIC_ROOT = BASE_DIR / 'staticfiles'
 
 MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
-
-# ============================================================
-# Django REST Framework
-# ============================================================
 
 REST_FRAMEWORK = {
     'DEFAULT_PAGINATION_CLASS': 'rest_framework.pagination.PageNumberPagination',
@@ -132,17 +134,11 @@ REST_FRAMEWORK = {
         'django_filters.rest_framework.DjangoFilterBackend',
         'rest_framework.filters.OrderingFilter',
     ],
-    # Генерация OpenAPI-схемы
     'DEFAULT_SCHEMA_CLASS': 'drf_spectacular.openapi.AutoSchema',
-    # Лимит на создание платёжных сессий (рекомендация Stripe)
     'DEFAULT_THROTTLE_RATES': {
         'payments_checkout': '10/minute',
     },
 }
-
-# ============================================================
-# Документация API (drf-spectacular)
-# ============================================================
 
 SPECTACULAR_SETTINGS = {
     'TITLE': 'AgroAcademy API',
@@ -158,11 +154,10 @@ SPECTACULAR_SETTINGS = {
     ),
     'VERSION': '1.0.0',
     'SERVE_INCLUDE_SCHEMA': False,
-    # Отдельные схемы для запроса и ответа (корректные read_only / write_only и загрузка файлов)
     'COMPONENT_SPLIT_REQUEST': True,
     'SCHEMA_PATH_PREFIX': r'/api/',
     'SWAGGER_UI_SETTINGS': {
-        'persistAuthorization': True,  # токен не сбрасывается после перезагрузки страницы
+        'persistAuthorization': True,
         'docExpansion': 'none',
         'filter': True,
     },
@@ -174,16 +169,11 @@ SPECTACULAR_SETTINGS = {
         {'name': 'Уроки', 'description': 'CRUD уроков (Generic-классы).'},
         {'name': 'Платежи', 'description': 'История платежей и онлайн-оплата через Stripe.'},
     ],
-    # Единые имена enum-ов в схеме (без предупреждений о коллизиях)
     'ENUM_NAME_OVERRIDES': {
         'PaymentMethodEnum': 'users.models.Payment.PaymentMethod',
         'PaymentStatusEnum': 'users.models.Payment.Status',
     },
 }
-
-# ============================================================
-# JWT (SimpleJWT)
-# ============================================================
 
 SIMPLE_JWT = {
     'ACCESS_TOKEN_LIFETIME': timedelta(minutes=60),
@@ -191,24 +181,14 @@ SIMPLE_JWT = {
     'AUTH_HEADER_TYPES': ('Bearer',),
 }
 
-# ============================================================
-# Stripe
-# ============================================================
-
 STRIPE_SECRET_KEY = os.getenv('STRIPE_SECRET_KEY', '')
 STRIPE_CURRENCY = os.getenv('STRIPE_CURRENCY', 'rub').lower()
 STRIPE_MIN_AMOUNT = Decimal(os.getenv('STRIPE_MIN_AMOUNT', '50'))
-# Пусто = строятся автоматически от адреса запроса
 STRIPE_SUCCESS_URL = os.getenv('STRIPE_SUCCESS_URL', '')
 STRIPE_CANCEL_URL = os.getenv('STRIPE_CANCEL_URL', '')
 
-# ============================================================
-# Redis и Celery
-# ============================================================
-
 
 def _build_redis_url():
-    """Собирает URL Redis из переменных окружения (пароль необязателен)."""
     password = os.getenv('REDIS_PASSWORD', '')
     auth = f':{quote(password)}@' if password else ''
     host = os.getenv('REDIS_HOST', 'localhost')
@@ -220,44 +200,36 @@ def _build_redis_url():
 REDIS_URL = _build_redis_url()
 
 CELERY_BROKER_URL = REDIS_URL
-# Таймзона Celery совпадает с таймзоной Django: расписание beat работает по Москве
 CELERY_TIMEZONE = TIME_ZONE
 CELERY_TASK_TRACK_STARTED = True
 
 CELERY_BEAT_SCHEDULE = {
     'send-pending-course-notifications': {
         'task': 'materials.tasks.send_pending_course_notifications',
-        'schedule': crontab(minute='*/30'),  # каждые 30 минут: отложенные рассылки
+        'schedule': crontab(minute='*/30'),
     },
     'deactivate-inactive-users': {
         'task': 'users.tasks.deactivate_inactive_users',
-        'schedule': crontab(hour=3, minute=0),  # каждый день в 03:00 по Europe/Moscow
+        'schedule': crontab(hour=3, minute=0),
     },
 }
 
-# Количество календарных месяцев без входа, после которых пользователь блокируется
 INACTIVE_USER_MONTHS = int(os.getenv('INACTIVE_USER_MONTHS', '1'))
 
-# ============================================================
-# Почта
-# ============================================================
-
-EMAIL_BACKEND = os.getenv('EMAIL_BACKEND', 'django.core.mail.backends.console.EmailBackend')
+EMAIL_BACKEND = os.getenv(
+    'EMAIL_BACKEND', 'django.core.mail.backends.console.EmailBackend'
+)
 EMAIL_HOST = os.getenv('EMAIL_HOST', 'localhost')
 EMAIL_PORT = int(os.getenv('EMAIL_PORT', '587'))
 EMAIL_HOST_USER = os.getenv('EMAIL_HOST_USER', '')
 EMAIL_HOST_PASSWORD = os.getenv('EMAIL_HOST_PASSWORD', '')
 EMAIL_USE_TLS = os.getenv('EMAIL_USE_TLS', 'True') == 'True'
-DEFAULT_FROM_EMAIL = os.getenv('DEFAULT_FROM_EMAIL', 'Фермерская академия <noreply@agroacademy.local>')
-
-# ============================================================
-# Кастомная модель пользователя
-# ============================================================
+DEFAULT_FROM_EMAIL = os.getenv(
+    'DEFAULT_FROM_EMAIL', 'Фермерская академия <noreply@agroacademy.local>'
+)
 
 AUTH_USER_MODEL = 'users.User'
 
-# В тестах не тратим время на медленное хеширование паролей
-# и выполняем Celery-задачи синхронно (Redis и почта не нужны)
 if 'test' in sys.argv:
     PASSWORD_HASHERS = ['django.contrib.auth.hashers.MD5PasswordHasher']
     CELERY_TASK_ALWAYS_EAGER = True
