@@ -111,7 +111,6 @@ jobs:
           key: ${{ secrets.SSH_KEY }}
           port: 22
           envs: ENV_FILE,GHCR_TOKEN,GHCR_USER
-          script_stop: true
           script: |
             set -e
             if [ ! -d /opt/agro_academy/.git ]; then
